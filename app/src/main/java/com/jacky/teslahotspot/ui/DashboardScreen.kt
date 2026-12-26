@@ -18,7 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BluetoothSearching
+import androidx.compose.material.icons.automirrored.filled.BluetoothSearching
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -54,7 +54,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.jacky.teslahotspot.BuildConfig
 import com.jacky.teslahotspot.domain.AutomationPhase
 import com.jacky.teslahotspot.domain.EventLogEntry
 import java.text.SimpleDateFormat
@@ -221,7 +223,29 @@ fun DashboardScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(24.dp)) }
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "Auto Hotspot v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Unofficial EV Auto Hotspot Utility",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(16.dp)) }
         }
     }
 
@@ -319,7 +343,7 @@ private fun BeaconPickerRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(beacon.displayName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
                 Text(
-                    "${beacon.rssi} dBm ・ ${beacon.matchReason}",
+                    "${rssiToShortLabel(beacon.rssi)} ・ ${beacon.matchReason}",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -384,9 +408,13 @@ private fun StatusCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("即時訊號：${rssi?.let { "$it dBm" } ?: "無訊號"}", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = "距離訊號：${rssi?.let { rssiToShortLabel(it) } ?: "未感應到車輛"}",
+                    style = MaterialTheme.typography.bodyMedium
+                )
                 Text("引擎：$engineLabel", style = MaterialTheme.typography.bodySmall)
             }
 
@@ -462,7 +490,7 @@ private fun VehicleAndDistanceCard(
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onOpenScanner) {
-                    Icon(Icons.Default.BluetoothSearching, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Filled.BluetoothSearching, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("掃描並綁定")
                 }
@@ -491,10 +519,21 @@ private fun VehicleAndDistanceCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("靠近開啟門檻：$enterRssi dBm（離場 < $exitRssi dBm）", style = MaterialTheme.typography.bodySmall)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "觸發開啟距離：${rssiToDistanceDescription(enterRssi)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "訊號門檻：$enterRssi dBm（離場 < $exitRssi dBm）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (currentRssi != null) {
                     TextButton(onClick = { onEnterRssiChange(currentRssi) }) {
-                        Text("套用目前 $currentRssi")
+                        Text("套用目前", maxLines = 1)
                     }
                 }
             }
@@ -503,6 +542,21 @@ private fun VehicleAndDistanceCard(
                 onValueChange = { onEnterRssiChange(it.roundToInt()) },
                 valueRange = -95f..-55f
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "← 較遠（早點開）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "靠近車邊才開 →",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             Text("離開 Tesla 緩衝時間：$leaveGraceSeconds 秒", style = MaterialTheme.typography.bodySmall)
             Slider(
@@ -659,5 +713,25 @@ private fun LogEntryRow(entry: EventLogEntry) {
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.weight(1f)
         )
+    }
+}
+
+private fun rssiToShortLabel(rssi: Int): String {
+    return when {
+        rssi >= -60 -> "極強・車內/貼近"
+        rssi >= -69 -> "強・約 2～5 公尺"
+        rssi >= -77 -> "適中・約 5～8 公尺"
+        rssi >= -85 -> "偏弱・約 8～12 公尺"
+        else -> "很弱・12 公尺以上"
+    }
+}
+
+private fun rssiToDistanceDescription(rssi: Int): String {
+    return when {
+        rssi >= -60 -> "貼近車邊／車內（約 1～2 公尺）"
+        rssi >= -69 -> "很近（約 2～5 公尺）"
+        rssi >= -77 -> "適中（約 5～8 公尺，推薦）"
+        rssi >= -85 -> "較遠（約 8～12 公尺）"
+        else -> "非常遠（約 12 公尺以上）"
     }
 }

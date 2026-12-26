@@ -5,9 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.bluetooth.BluetoothDevice
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import androidx.core.content.ContextCompat
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -51,6 +55,17 @@ class TeslaMonitorForegroundService : Service() {
     private var highFrequencyScan = false
     private var tickJob: Job? = null
 
+    private val btAclReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                BluetoothDevice.ACTION_ACL_CONNECTED,
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    bleScanner.pollConnectedAndBondedDevices()
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         preferences = AppPreferencesRepository(this)
@@ -60,6 +75,14 @@ class TeslaMonitorForegroundService : Service() {
         clientMonitor = HotspotClientMonitor(shizukuController, stateDetector)
         hotspotManager = DualModeHotspotManager(shizukuController, stateDetector)
         bleScanner = TeslaBleScanner(this, scope)
+
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            }
+            ContextCompat.registerReceiver(this, btAclReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        }
 
         createNotificationChannel()
         startAsForegroundSafe()
@@ -97,6 +120,7 @@ class TeslaMonitorForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { unregisterReceiver(btAclReceiver) }
         tickJob?.cancel()
         bleScanner.stop()
         shizukuController.unregisterListeners()
@@ -283,7 +307,8 @@ class TeslaMonitorForegroundService : Service() {
         bleScanner.startOrUpdate(
             highFrequency = highFrequencyScan,
             discovery = discoveryActive,
-            boundKey = if (currentConfig.onlyBoundVehicle) currentConfig.boundVehicleKey else null
+            boundKey = currentConfig.boundVehicleKey,
+            onlyBound = currentConfig.onlyBoundVehicle
         )
     }
 

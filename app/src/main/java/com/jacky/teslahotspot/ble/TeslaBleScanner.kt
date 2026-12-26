@@ -2,6 +2,8 @@ package com.jacky.teslahotspot.ble
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
@@ -54,8 +56,30 @@ class TeslaBleScanner(
     private var highFrequencyMode: Boolean = false
     private var discoveryMode: Boolean = false
     private var boundVehicleKey: String? = null
+    private var onlyBoundVehicle: Boolean = false
     private var watchdogJob: Job? = null
     private var gattPollJob: Job? = null
+
+    private var headsetProfile: BluetoothProfile? = null
+    private var a2dpProfile: BluetoothProfile? = null
+    private var profileProxiesRequested = false
+
+    private val profileListener = object : BluetoothProfile.ServiceListener {
+        override fun onServiceConnected(profile: Int, proxy: BluetoothProfile) {
+            when (profile) {
+                BluetoothProfile.HEADSET -> headsetProfile = proxy
+                BluetoothProfile.A2DP -> a2dpProfile = proxy
+            }
+            pollConnectedAndBondedDevices()
+        }
+
+        override fun onServiceDisconnected(profile: Int) {
+            when (profile) {
+                BluetoothProfile.HEADSET -> headsetProfile = null
+                BluetoothProfile.A2DP -> a2dpProfile = null
+            }
+        }
+    }
 
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -87,8 +111,23 @@ class TeslaBleScanner(
             return
         }
 
+        // Also match manually bound devices even if they don't carry standard Tesla UUIDs/regex
+        val candidate = TeslaBleAdvertParser.parseFallbackCandidate(result, nowMs) ?: return
+        val key = boundVehicleKey
+        if (!key.isNullOrBlank() &&
+            TeslaBleAdvertParser.matchesTarget(candidate, key, onlyBoundVehicle = true)
+        ) {
+            val matched = candidate.copy(isTeslaMatch = true, matchReason = "已綁定 BLE 裝置")
+            synchronized(nearbyMap) {
+                nearbyMap[matched.vehicleKey] = matched
+                pruneStale(nearbyMap, nowMs, 25_000L)
+                _nearbyBeacons.value = nearbyMap.values.sortedByDescending { it.rssi }
+            }
+            _beacons.tryEmit(matched)
+            return
+        }
+
         if (discoveryMode) {
-            val candidate = TeslaBleAdvertParser.parseFallbackCandidate(result, nowMs) ?: return
             synchronized(otherMap) {
                 otherMap[candidate.vehicleKey] = candidate
                 pruneStale(otherMap, nowMs, 25_000L)
@@ -121,23 +160,39 @@ class TeslaBleScanner(
     fun startOrUpdate(
         highFrequency: Boolean,
         discovery: Boolean,
-        boundKey: String?
+        boundKey: String?,
+        onlyBound: Boolean
     ) {
         val changed = highFrequencyMode != highFrequency ||
             discoveryMode != discovery ||
             boundVehicleKey != boundKey ||
+            onlyBoundVehicle != onlyBound ||
             !_isScanning.value
 
         highFrequencyMode = highFrequency
         discoveryMode = discovery
         boundVehicleKey = boundKey
+        onlyBoundVehicle = onlyBound
 
-        if (!changed) return
+        ensureProfileProxies()
+        if (!changed) {
+            pollConnectedAndBondedDevices()
+            return
+        }
         if (discovery) {
             _rawPacketCount.value = 0
-            pollConnectedAndBondedDevices()
         }
+        pollConnectedAndBondedDevices()
         restartScan()
+    }
+
+    private fun ensureProfileProxies() {
+        if (profileProxiesRequested || !hasConnectPermission()) return
+        val btManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return
+        val adapter = btManager.adapter ?: return
+        profileProxiesRequested = true
+        runCatching { adapter.getProfileProxy(context, profileListener, BluetoothProfile.HEADSET) }
+        runCatching { adapter.getProfileProxy(context, profileListener, BluetoothProfile.A2DP) }
     }
 
     @SuppressLint("MissingPermission")
@@ -148,33 +203,70 @@ class TeslaBleScanner(
         if (!adapter.isEnabled) return
 
         val nowMs = System.currentTimeMillis()
-        val gattConnected = runCatching {
-            btManager.getConnectedDevices(BluetoothProfile.GATT)
-        }.getOrDefault(emptyList())
+        val connectedByMac = linkedMapOf<String, Pair<BluetoothDevice, String>>()
 
-        for (device in gattConnected) {
+        // 1) BLE GATT connected devices (Phone Key!)
+        runCatching { btManager.getConnectedDevices(BluetoothProfile.GATT) }
+            .getOrDefault(emptyList())
+            .forEach { d -> d.address?.let { connectedByMac[it] = d to "已連線 BLE GATT" } }
+
+        // 2) Classic BT Headset / HFP connected devices (car hands-free!)
+        runCatching { headsetProfile?.connectedDevices }
+            .getOrNull()
+            .orEmpty()
+            .forEach { d -> d.address?.let { connectedByMac[it] = d to "已連線車機藍牙通話" } }
+
+        // 3) Classic BT A2DP connected devices (car audio!)
+        runCatching { a2dpProfile?.connectedDevices }
+            .getOrNull()
+            .orEmpty()
+            .forEach { d -> d.address?.let { connectedByMac[it] = d to "已連線車機藍牙音訊" } }
+
+        // 4) Fallback reflection check on bonded devices (catches active ACL links immediately)
+        val bonded = runCatching { adapter.bondedDevices }.getOrDefault(emptySet())
+        for (d in bonded) {
+            val mac = d.address ?: continue
+            if (connectedByMac.containsKey(mac)) continue
+            val isAclConnected = runCatching {
+                d.javaClass.getMethod("isConnected").invoke(d) as? Boolean
+            }.getOrDefault(false) == true
+            if (isAclConnected) {
+                connectedByMac[mac] = d to "已連線藍牙"
+            }
+        }
+
+        // Process all actively connected devices & EMIT matching ones to trigger hotspot!
+        for ((mac, pair) in connectedByMac) {
+            val (device, sourceLabel) = pair
             val name = runCatching { device.name }.getOrNull()?.trim().orEmpty()
-            val mac = device.address ?: continue
-            val isTesla = TeslaBleAdvertParser.parse(
+            val parsedTesla = TeslaBleAdvertParser.parse(
                 localName = name,
                 serviceUuids = emptyList(),
                 appleManufacturerBytes = null,
                 macAddress = mac,
-                rssi = -60,
+                rssi = -55,
                 timestampMs = nowMs
-            ) != null
-
-            val entry = DetectedTeslaBeacon(
-                vehicleKey = name.ifEmpty { "mac:$mac" },
-                displayName = name.ifEmpty { "GATT (${mac.takeLast(5)})" },
-                localName = name.ifEmpty { null },
-                macAddress = mac,
-                rssi = -60,
-                matchReason = if (isTesla) "已連線 BLE GATT（Tesla）" else "已連線 BLE GATT",
-                lastSeenAtMs = nowMs,
-                isTeslaMatch = isTesla
             )
-            if (isTesla) {
+            val entry = DetectedTeslaBeacon(
+                vehicleKey = name.ifEmpty { "mac:${mac.uppercase()}" },
+                displayName = name.ifEmpty { "BT (${mac.takeLast(5)})" },
+                localName = name.ifEmpty { null },
+                macAddress = mac.uppercase(),
+                rssi = -55,
+                matchReason = if (parsedTesla != null) "$sourceLabel（Tesla）" else sourceLabel,
+                lastSeenAtMs = nowMs,
+                isTeslaMatch = parsedTesla != null
+            )
+
+            val matchesBound = !boundVehicleKey.isNullOrBlank() &&
+                TeslaBleAdvertParser.matchesTarget(entry, boundVehicleKey, onlyBoundVehicle = true)
+            val shouldTrigger = if (onlyBoundVehicle && !boundVehicleKey.isNullOrBlank()) {
+                matchesBound
+            } else {
+                parsedTesla != null || matchesBound
+            }
+
+            if (parsedTesla != null || matchesBound) {
                 synchronized(nearbyMap) {
                     nearbyMap[entry.vehicleKey] = entry
                     _nearbyBeacons.value = nearbyMap.values.sortedByDescending { it.rssi }
@@ -187,14 +279,19 @@ class TeslaBleScanner(
                         .take(15)
                 }
             }
+
+            if (shouldTrigger) {
+                _beacons.tryEmit(entry)
+            }
         }
 
+        // In discovery mode, also display bonded Tesla Classic BT devices even if currently disconnected
         if (discoveryMode) {
-            val bonded = runCatching { adapter.bondedDevices }.getOrDefault(emptySet())
             for (device in bonded) {
                 val name = runCatching { device.name }.getOrNull()?.trim().orEmpty()
                 if (name.isEmpty()) continue
                 val mac = device.address ?: continue
+                if (connectedByMac.containsKey(mac)) continue
                 val looksTesla = name.contains("Tesla", ignoreCase = true) ||
                     name.contains("Model", ignoreCase = true) ||
                     Regex("^S[0-9a-fA-F]{16}[A-Za-z]$").matches(name)
@@ -204,9 +301,9 @@ class TeslaBleScanner(
                     vehicleKey = name,
                     displayName = name,
                     localName = name,
-                    macAddress = mac,
+                    macAddress = mac.uppercase(),
                     rssi = -65,
-                    matchReason = "已配對藍牙（Tesla）",
+                    matchReason = "已配對藍牙（目前未連線）",
                     lastSeenAtMs = nowMs,
                     isTeslaMatch = true
                 )
@@ -257,9 +354,9 @@ class TeslaBleScanner(
             scanner.startScan(filters, settings, scanCallback)
             _isScanning.value = true
             _scanStatusText.value = when {
-                discoveryMode -> "高頻搜尋中（含 GATT 與所有附近 BLE）"
-                highFrequencyMode -> "追蹤中（平衡掃描）"
-                else -> "待命中（硬體低功耗掃描）"
+                discoveryMode -> "高頻搜尋中（含 GATT/車機藍牙/所有 BLE）"
+                highFrequencyMode -> "追蹤中（平衡掃描 + 連線偵測）"
+                else -> "待命中（低功耗 BLE + 連線偵測）"
             }
             startWatchdog()
             startGattPolling()
@@ -301,7 +398,7 @@ class TeslaBleScanner(
         gattPollJob = scope.launch {
             while (isActive) {
                 pollConnectedAndBondedDevices()
-                delay(if (discoveryMode) 3_000L else 10_000L)
+                delay(if (discoveryMode) 2_500L else 5_000L)
             }
         }
     }
@@ -322,6 +419,14 @@ class TeslaBleScanner(
     fun stop() {
         stopInternal()
         currentScanner = null
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+        if (adapter != null) {
+            headsetProfile?.let { runCatching { adapter.closeProfileProxy(BluetoothProfile.HEADSET, it) } }
+            a2dpProfile?.let { runCatching { adapter.closeProfileProxy(BluetoothProfile.A2DP, it) } }
+        }
+        headsetProfile = null
+        a2dpProfile = null
+        profileProxiesRequested = false
     }
 
     companion object {

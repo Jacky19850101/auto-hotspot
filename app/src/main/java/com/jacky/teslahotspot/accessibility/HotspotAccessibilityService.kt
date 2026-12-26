@@ -105,7 +105,9 @@ class HotspotAccessibilityService : AccessibilityService() {
                 delay(300L)
             }
 
-            return@withLock Result.success(Unit)
+            return@withLock Result.failure(
+                IllegalStateException("已點擊控制中心磁貼，但熱點狀態未切換至目標狀態")
+            )
         } finally {
             runCatching {
                 if (wakeLock?.isHeld == true) {

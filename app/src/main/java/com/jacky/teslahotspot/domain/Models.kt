@@ -26,7 +26,8 @@ data class AutomationConfig(
     val leaveGraceSeconds: Int = 45,
     val autoCloseAfterClientsDisconnect: Boolean = true,
     val clientDisconnectGraceSeconds: Int = 60,
-    val suppressionResetSeconds: Int = 120
+    val suppressionResetSeconds: Int = 120,
+    val preventControlCenterWhenScreenOn: Boolean = true
 ) {
     val exitRssiDbm: Int
         get() = enterRssiDbm - hysteresisDb

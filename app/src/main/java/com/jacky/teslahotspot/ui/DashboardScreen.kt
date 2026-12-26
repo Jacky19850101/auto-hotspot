@@ -166,6 +166,8 @@ fun DashboardScreen(
                     shizukuStatus = live.shizukuStatus,
                     accessibilityOk = accessibilityOk,
                     batteryOk = permState.batteryOk,
+                    preventControlCenterWhenScreenOn = config.preventControlCenterWhenScreenOn,
+                    onTogglePreventControlCenter = { viewModel.setPreventControlCenterWhenScreenOn(it) },
                     onRequestPerms = onRequestPermissions,
                     onRequestShizuku = { viewModel.requestShizukuPermission() },
                     onOpenAccessibility = {
@@ -610,6 +612,8 @@ private fun HyperOsSetupCard(
     shizukuStatus: com.jacky.teslahotspot.shizuku.ShizukuStatus,
     accessibilityOk: Boolean,
     batteryOk: Boolean,
+    preventControlCenterWhenScreenOn: Boolean,
+    onTogglePreventControlCenter: (Boolean) -> Unit,
     onRequestPerms: () -> Unit,
     onRequestShizuku: () -> Unit,
     onOpenAccessibility: () -> Unit,
@@ -645,7 +649,11 @@ private fun HyperOsSetupCard(
             )
             ChecklistRow(
                 title = "無障礙備援引擎",
-                detail = if (accessibilityOk) "已啟用（重開機未開 Shizuku 時自動接手）" else "尚未開啟，建議啟用作為雙保險",
+                detail = if (accessibilityOk) {
+                    "已啟用（僅於螢幕關閉或允許備援時接手展開控制中心）"
+                } else {
+                    "尚未開啟，建議啟用作為鎖屏狀態雙保險"
+                },
                 ok = accessibilityOk,
                 actionText = "前往設定",
                 onAction = onOpenAccessibility
@@ -657,6 +665,36 @@ private fun HyperOsSetupCard(
                 actionText = "設定",
                 onAction = onOpenBattery
             )
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "螢幕亮起時禁止展開控制中心",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (preventControlCenterWhenScreenOn) {
+                            "僅用 Shizuku 靜默切換＋頂部橫幅通知；Shizuku 未啟動時只發通知提示，不下拉控制中心"
+                        } else {
+                            "Shizuku 未啟動或失敗時，允許由無障礙服務展開控制中心切換"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = preventControlCenterWhenScreenOn,
+                    onCheckedChange = onTogglePreventControlCenter
+                )
+            }
         }
     }
 }

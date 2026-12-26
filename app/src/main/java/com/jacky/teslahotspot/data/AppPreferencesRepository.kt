@@ -27,7 +27,8 @@ class AppPreferencesRepository(private val context: Context) {
             leaveGraceSeconds = prefs[KEY_LEAVE_GRACE_SECONDS] ?: 45,
             autoCloseAfterClientsDisconnect = prefs[KEY_AUTO_CLOSE_AFTER_CLIENTS] ?: true,
             clientDisconnectGraceSeconds = prefs[KEY_CLIENT_GRACE_SECONDS] ?: 60,
-            suppressionResetSeconds = 120
+            suppressionResetSeconds = 120,
+            preventControlCenterWhenScreenOn = prefs[KEY_PREVENT_CONTROL_CENTER_SCREEN_ON] ?: true
         )
     }
 
@@ -87,6 +88,10 @@ class AppPreferencesRepository(private val context: Context) {
         context.teslaDataStore.edit { it[KEY_CLIENT_GRACE_SECONDS] = seconds.coerceIn(15, 300) }
     }
 
+    suspend fun setPreventControlCenterWhenScreenOn(prevent: Boolean) {
+        context.teslaDataStore.edit { it[KEY_PREVENT_CONTROL_CENTER_SCREEN_ON] = prevent }
+    }
+
     suspend fun appendLog(entry: EventLogEntry) {
         context.teslaDataStore.edit { prefs ->
             val current = prefs[KEY_EVENT_LOGS].orEmpty()
@@ -112,6 +117,7 @@ class AppPreferencesRepository(private val context: Context) {
         private val KEY_LEAVE_GRACE_SECONDS = intPreferencesKey("leave_grace_seconds")
         private val KEY_AUTO_CLOSE_AFTER_CLIENTS = booleanPreferencesKey("auto_close_after_clients")
         private val KEY_CLIENT_GRACE_SECONDS = intPreferencesKey("client_disconnect_grace_seconds")
+        private val KEY_PREVENT_CONTROL_CENTER_SCREEN_ON = booleanPreferencesKey("prevent_control_center_screen_on")
         private val KEY_EVENT_LOGS = stringPreferencesKey("event_logs")
         private const val MAX_LOGS = 30
     }

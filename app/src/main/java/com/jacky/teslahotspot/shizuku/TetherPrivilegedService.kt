@@ -206,13 +206,13 @@ class TetherPrivilegedService : ITetherPrivilegedService.Stub {
         }
         val tm = tetheringManager
         if (tm != null && startViaTetheringManager(tm)) {
-            if (waitForApState(expectedOn = true, timeoutMs = 4_000L)) {
+            if (waitForApState(expectedOn = true, timeoutMs = 5_500L)) {
                 wifiApActive = true
                 return true
             }
         }
         if (startViaConnectivityManager()) {
-            if (waitForApState(expectedOn = true, timeoutMs = 4_000L)) {
+            if (waitForApState(expectedOn = true, timeoutMs = 5_000L)) {
                 wifiApActive = true
                 return true
             }
@@ -322,7 +322,7 @@ class TetherPrivilegedService : ITetherPrivilegedService.Stub {
                 lastDiagnostic = "tm.stopTethering 例外: ${err.cause?.message ?: err.message}"
             }
 
-            if (waitForApState(expectedOn = false, timeoutMs = 3_500L)) {
+            if (waitForApState(expectedOn = false, timeoutMs = 4_500L)) {
                 wifiApActive = false
                 connectedWifiClients = 0
                 lastDiagnostic = "TetheringManager 關閉成功"
@@ -342,7 +342,7 @@ class TetherPrivilegedService : ITetherPrivilegedService.Stub {
                 lastDiagnostic = "cm.stopTethering 例外: ${err.cause?.message ?: err.message}"
             }
 
-            if (waitForApState(expectedOn = false, timeoutMs = 3_000L)) {
+            if (waitForApState(expectedOn = false, timeoutMs = 4_000L)) {
                 wifiApActive = false
                 connectedWifiClients = 0
                 lastDiagnostic = "ConnectivityManager 關閉成功"
@@ -351,7 +351,7 @@ class TetherPrivilegedService : ITetherPrivilegedService.Stub {
         }
 
         // Never report fake success when AP is still active!
-        lastDiagnostic = "Shizuku stopTethering 未能實際關閉熱點，交由備援引擎處理"
+        lastDiagnostic = "Shizuku stopTethering 等待熱點關閉逾時"
         return false
     }
 

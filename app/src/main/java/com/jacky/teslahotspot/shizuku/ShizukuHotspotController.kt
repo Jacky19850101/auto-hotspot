@@ -10,6 +10,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 
@@ -26,11 +28,16 @@ class ShizukuHotspotController(private val context: Context) {
     private val _status = MutableStateFlow(ShizukuStatus())
     val status: StateFlow<ShizukuStatus> = _status.asStateFlow()
 
+    private val bindMutex = Mutex()
+
     @Volatile
     private var service: ITetherPrivilegedService? = null
 
     @Volatile
     private var bindDeferred: CompletableDeferred<ITetherPrivilegedService?>? = null
+
+    @Volatile
+    private var lastBindError: String? = null
 
     private val userServiceArgs: Shizuku.UserServiceArgs by lazy {
         Shizuku.UserServiceArgs(
@@ -109,9 +116,10 @@ class ShizukuHotspotController(private val context: Context) {
         val svc = service
         val diag = when {
             !installed -> "尚未安裝 Shizuku（可先使用無障礙備援）"
-            !running -> "Shizuku 未啟動（將使用無障礙備援）"
+            !running -> "Shizuku 未啟動（無法靜默切換）"
             !granted -> "Shizuku 已啟動，請授權本 App"
             svc != null -> runCatching { svc.diagnostics }.getOrDefault("Shizuku 連線中")
+            !lastBindError.isNullOrBlank() -> "Shizuku 綁定異常：$lastBindError"
             else -> "已授權 Shizuku，等待服務綁定"
         }
         val state = ShizukuStatus(
@@ -136,32 +144,41 @@ class ShizukuHotspotController(private val context: Context) {
         }
     }
 
-    suspend fun ensureBound(): ITetherPrivilegedService? {
+    suspend fun ensureBound(): ITetherPrivilegedService? = bindMutex.withLock {
         val current = refreshStatus()
-        if (!current.running || !current.permissionGranted) return null
+        if (!current.running || !current.permissionGranted) return@withLock null
 
         service?.let { existing ->
-            if (existing.asBinder().isBinderAlive) return existing
+            if (existing.asBinder().isBinderAlive) return@withLock existing
             service = null
         }
 
         val deferred = CompletableDeferred<ITetherPrivilegedService?>()
         bindDeferred = deferred
-        val boundOk = runCatching {
+        val bindResult = runCatching {
             Shizuku.bindUserService(userServiceArgs, serviceConnection)
-            true
-        }.getOrDefault(false)
-
-        if (!boundOk) {
-            bindDeferred = null
-            return null
         }
 
-        return withTimeoutOrNull(4_000L) { deferred.await() }
+        if (bindResult.isFailure) {
+            bindDeferred = null
+            lastBindError = bindResult.exceptionOrNull()?.message ?: "bindUserService 失敗"
+            return@withLock null
+        }
+
+        val bound = withTimeoutOrNull(5_000L) { deferred.await() }
+        if (bound == null) {
+            if (bindDeferred === deferred) bindDeferred = null
+            lastBindError = "服務綁定逾時"
+        } else {
+            lastBindError = null
+        }
+        return@withLock bound
     }
 
     suspend fun setHotspotEnabled(enable: Boolean): Result<Boolean> {
-        val svc = ensureBound() ?: return Result.failure(IllegalStateException("Shizuku 服務未連線或未授權"))
+        val svc = ensureBound() ?: return Result.failure(
+            IllegalStateException(lastBindError ?: "Shizuku 服務未連線或未授權")
+        )
         return runCatching {
             if (enable) svc.startWifiTethering() else svc.stopWifiTethering()
         }.also { refreshStatus() }

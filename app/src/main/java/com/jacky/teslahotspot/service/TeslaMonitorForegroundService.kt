@@ -73,7 +73,7 @@ class TeslaMonitorForegroundService : Service() {
         shizukuController.registerListeners()
         stateDetector = HotspotStateDetector(this, shizukuController)
         clientMonitor = HotspotClientMonitor(shizukuController, stateDetector)
-        hotspotManager = DualModeHotspotManager(shizukuController, stateDetector)
+        hotspotManager = DualModeHotspotManager(this, shizukuController, stateDetector)
         bleScanner = TeslaBleScanner(this, scope)
 
         runCatching {
@@ -248,12 +248,23 @@ class TeslaMonitorForegroundService : Service() {
     }
 
     private suspend fun executeManualToggle(enable: Boolean) {
-        val result = hotspotManager.setHotspotEnabled(enable)
+        val result = hotspotManager.setHotspotEnabled(
+            enable = enable,
+            preventControlCenterWhenScreenOn = currentConfig.preventControlCenterWhenScreenOn
+        )
         val message = result.fold(
             onSuccess = { method ->
+                showTopBanner(
+                    title = if (enable) "基地台已開啟" else "基地台已關閉",
+                    body = "手動測試完成（${method.label}）"
+                )
                 "手動測試${if (enable) "開啟" else "關閉"}基地台成功（${method.label}）"
             },
             onFailure = { err ->
+                showTopBanner(
+                    title = "無法${if (enable) "開啟" else "關閉"}基地台",
+                    body = err.message ?: "請檢查 Shizuku 狀態"
+                )
                 "手動測試${if (enable) "開啟" else "關閉"}失敗：${err.message}"
             }
         )
@@ -276,9 +287,16 @@ class TeslaMonitorForegroundService : Service() {
                     updateScannerMode()
                 }
                 is EngineEffect.RequestHotspotChange -> {
-                    val result = hotspotManager.setHotspotEnabled(effect.enable)
+                    val result = hotspotManager.setHotspotEnabled(
+                        enable = effect.enable,
+                        preventControlCenterWhenScreenOn = currentConfig.preventControlCenterWhenScreenOn
+                    )
                     result.onSuccess { method ->
                         ServiceStateHolder.update { it.copy(lastError = null) }
+                        showTopBanner(
+                            title = if (effect.enable) "基地台已開啟" else "基地台已關閉",
+                            body = "${effect.reason}（${method.label}）"
+                        )
                         preferences.appendLog(
                             EventLogEntry(
                                 System.currentTimeMillis(),
@@ -287,6 +305,10 @@ class TeslaMonitorForegroundService : Service() {
                         )
                     }.onFailure { err ->
                         ServiceStateHolder.update { it.copy(lastError = err.message) }
+                        showTopBanner(
+                            title = "自動${if (effect.enable) "開啟" else "關閉"}基地台失敗",
+                            body = err.message ?: "請檢查 Shizuku 狀態"
+                        )
                         preferences.appendLog(
                             EventLogEntry(
                                 System.currentTimeMillis(),
@@ -342,7 +364,7 @@ class TeslaMonitorForegroundService : Service() {
     }
 
     private fun createNotificationChannel() {
-        val channel = NotificationChannel(
+        val monitorChannel = NotificationChannel(
             CHANNEL_ID,
             "Auto Hotspot 監控狀態",
             NotificationManager.IMPORTANCE_LOW
@@ -350,8 +372,47 @@ class TeslaMonitorForegroundService : Service() {
             description = "顯示目前 Tesla BLE 感應狀態、基地台與連線裝置數"
             setShowBadge(false)
         }
+        val alertChannel = NotificationChannel(
+            ALERT_CHANNEL_ID,
+            "Auto Hotspot 切換提醒",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "基地台開啟／關閉時在頂部顯示靜音橫幅提醒（不展開控制中心）"
+            setSound(null, null)
+            enableVibration(false)
+            enableLights(false)
+            setShowBadge(false)
+        }
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(channel)
+        nm.createNotificationChannel(monitorChannel)
+        nm.createNotificationChannel(alertChannel)
+    }
+
+    private fun showTopBanner(title: String, body: String) {
+        runCatching {
+            val openIntent = PendingIntent.getActivity(
+                this,
+                3,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setSound(null)
+                .setVibrate(longArrayOf(0L))
+                .setOnlyAlertOnce(false)
+                .setAutoCancel(true)
+                .setTimeoutAfter(3_200L)
+                .setContentIntent(openIntent)
+                .build()
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(ALERT_NOTIFICATION_ID)
+            nm.notify(ALERT_NOTIFICATION_ID, notification)
+        }
     }
 
     private fun buildNotification(snap: com.jacky.teslahotspot.domain.EngineSnapshot): Notification {
@@ -399,7 +460,9 @@ class TeslaMonitorForegroundService : Service() {
 
     companion object {
         const val CHANNEL_ID = "tesla_hotspot_monitor"
+        const val ALERT_CHANNEL_ID = "tesla_hotspot_alert"
         const val NOTIFICATION_ID = 1001
+        const val ALERT_NOTIFICATION_ID = 1002
 
         const val ACTION_PAUSE = "com.jacky.teslahotspot.ACTION_PAUSE"
         const val ACTION_RESUME = "com.jacky.teslahotspot.ACTION_RESUME"

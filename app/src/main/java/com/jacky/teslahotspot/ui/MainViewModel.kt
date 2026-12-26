@@ -167,6 +167,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setPreventControlCenterWhenScreenOn(prevent: Boolean) {
+        viewModelScope.launch {
+            preferences.setPreventControlCenterWhenScreenOn(prevent)
+        }
+    }
+
     fun testToggleHotspot(enable: Boolean) {
         TeslaMonitorForegroundService.sendAction(
             appContext,

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -229,48 +231,55 @@ fun DashboardScreen(
             },
             title = { Text("掃描附近的 Tesla BLE") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        text = "請走到車子旁約 5～10 公尺內，清單會即時顯示偵測到的 Tesla 手機鑰匙信標。",
-                        style = MaterialTheme.typography.bodySmall
+                        text = "${live.scanStatusText}（已收到 ${live.rawPacketCount} 筆 BLE 封包）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "提示：若 Tesla App 正連著手機鑰匙，車子可能會停止廣播；系統也會同時檢查已連線的 BLE GATT 與已配對藍牙。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Text(
+                        text = "自動識別的 Tesla 信標",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
                     if (live.nearbyBeacons.isEmpty()) {
                         Text(
-                            text = "掃描中…尚未收到 Tesla BLE 廣播",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "尚未收到符合 Tesla 特徵的信標（請確認藍牙與車子已喚醒，或從下方清單手動選擇）",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 12.dp)
+                            modifier = Modifier.padding(vertical = 4.dp)
                         )
                     } else {
                         live.nearbyBeacons.forEach { beacon ->
-                            Surface(
-                                shape = MaterialTheme.shapes.medium,
-                                tonalElevation = 2.dp,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(beacon.displayName, fontWeight = FontWeight.SemiBold)
-                                        Text(
-                                            "${beacon.rssi} dBm ・ ${beacon.matchReason}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Button(onClick = {
-                                        viewModel.bindVehicle(beacon)
-                                        viewModel.setDiscoveryMode(false)
-                                        showScannerDialog = false
-                                    }) {
-                                        Text("綁定")
-                                    }
-                                }
+                            BeaconPickerRow(beacon = beacon) {
+                                viewModel.bindVehicle(beacon)
+                                viewModel.setDiscoveryMode(false)
+                                showScannerDialog = false
+                            }
+                        }
+                    }
+
+                    if (live.otherNearbyDevices.isNotEmpty()) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        Text(
+                            text = "其他附近 / 已配對藍牙裝置（手動選擇）",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        live.otherNearbyDevices.forEach { device ->
+                            BeaconPickerRow(beacon = device) {
+                                viewModel.bindVehicle(device)
+                                viewModel.setDiscoveryMode(false)
+                                showScannerDialog = false
                             }
                         }
                     }
@@ -285,6 +294,43 @@ fun DashboardScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun BeaconPickerRow(
+    beacon: com.jacky.teslahotspot.ble.DetectedTeslaBeacon,
+    onBind: () -> Unit
+) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(beacon.displayName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "${beacon.rssi} dBm ・ ${beacon.matchReason}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    beacon.macAddress,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Button(onClick = onBind) {
+                Text("綁定")
+            }
+        }
     }
 }
 
@@ -491,9 +537,16 @@ private fun HyperOsSetupCard(
             Text("HyperOS 3 權限與環境健檢", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
 
             ChecklistRow(
-                title = "藍牙掃描與通知權限",
-                detail = if (btOk && notifOk) "已授權" else "需要授權才能偵測 Tesla BLE 與常駐通知",
-                ok = btOk && notifOk,
+                title = "藍牙／附近裝置權限",
+                detail = if (btOk) "已授權" else "需要「附近裝置」權限才能掃描 Tesla BLE",
+                ok = btOk,
+                actionText = "授權",
+                onAction = onRequestPerms
+            )
+            ChecklistRow(
+                title = "通知權限",
+                detail = if (notifOk) "已授權" else "需要通知權限以顯示常駐監控狀態",
+                ok = notifOk,
                 actionText = "授權",
                 onAction = onRequestPerms
             )

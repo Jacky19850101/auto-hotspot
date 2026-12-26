@@ -65,6 +65,30 @@ class TeslaBleAdvertParserTest {
     }
 
     @Test
+    fun parsesTeslaManufacturerIdAndModelYName() {
+        val mfr = TeslaBleAdvertParser.parse(
+            localName = null,
+            serviceUuids = emptyList(),
+            appleManufacturerBytes = null,
+            macAddress = "AA:BB:CC:DD:EE:99",
+            rssi = -64,
+            hasTeslaManufacturerData = true
+        )
+        assertNotNull(mfr)
+        assertTrue(mfr!!.matchReason.contains("Tesla ID"))
+
+        val modelY = TeslaBleAdvertParser.parse(
+            localName = "Model Y",
+            serviceUuids = emptyList(),
+            appleManufacturerBytes = null,
+            macAddress = "AA:BB:CC:DD:EE:88",
+            rssi = -60
+        )
+        assertNotNull(modelY)
+        assertEquals("Model Y", modelY!!.vehicleKey)
+    }
+
+    @Test
     fun rejectsNonTeslaBeacon() {
         val beacon = TeslaBleAdvertParser.parse(
             localName = "AirPods Pro",

@@ -11,7 +11,8 @@ data class DetectedTeslaBeacon(
     val macAddress: String,
     val rssi: Int,
     val matchReason: String,
-    val lastSeenAtMs: Long = 0L
+    val lastSeenAtMs: Long = 0L,
+    val isTeslaMatch: Boolean = true
 )
 
 object TeslaBleAdvertParser {
@@ -19,6 +20,7 @@ object TeslaBleAdvertParser {
     const val TESLA_SHORT_SERVICE_UUID = "00000211-0000-1000-8000-00805f9b34fb"
     const val TESLA_IBEACON_UUID = "74278bda-b644-4520-8f0c-720eaf059935"
     const val APPLE_COMPANY_ID = 0x004C
+    const val TESLA_COMPANY_ID = 0x027A
 
     private val TESLA_LOCAL_NAME_HASH_REGEX = Regex("^S[0-9a-fA-F]{16}[A-Za-z]$")
     private val TESLA_DISPLAY_NAME_REGEX = Regex("^Tesla(\\s+.*)?$", RegexOption.IGNORE_CASE)
@@ -29,23 +31,31 @@ object TeslaBleAdvertParser {
         appleManufacturerBytes: ByteArray?,
         macAddress: String,
         rssi: Int,
-        timestampMs: Long = 0L
+        timestampMs: Long = 0L,
+        hasTeslaManufacturerData: Boolean = false
     ): DetectedTeslaBeacon? {
         val cleanName = localName?.trim()?.takeIf { it.isNotEmpty() }
         val normalizedUuids = serviceUuids.map { it.lowercase(Locale.US) }
 
         val hasVcsecUuid = normalizedUuids.any {
-            it == TESLA_VCSEC_SERVICE_UUID || it == TESLA_SHORT_SERVICE_UUID
+            it == TESLA_VCSEC_SERVICE_UUID ||
+                it == TESLA_SHORT_SERVICE_UUID ||
+                it.startsWith("00000211-")
         }
         val hasTeslaName = cleanName != null && (
             TESLA_LOCAL_NAME_HASH_REGEX.matches(cleanName) ||
-                TESLA_DISPLAY_NAME_REGEX.matches(cleanName)
+                TESLA_DISPLAY_NAME_REGEX.matches(cleanName) ||
+                cleanName.contains("Model Y", ignoreCase = true) ||
+                cleanName.contains("Model 3", ignoreCase = true) ||
+                cleanName.contains("Model S", ignoreCase = true) ||
+                cleanName.contains("Model X", ignoreCase = true) ||
+                cleanName.contains("Cybertruck", ignoreCase = true)
             )
         val iBeaconInfo = parseIBeacon(appleManufacturerBytes)
         val hasTeslaIBeacon = iBeaconInfo != null &&
             iBeaconInfo.uuid.equals(TESLA_IBEACON_UUID, ignoreCase = true)
 
-        if (!hasVcsecUuid && !hasTeslaName && !hasTeslaIBeacon) {
+        if (!hasVcsecUuid && !hasTeslaName && !hasTeslaIBeacon && !hasTeslaManufacturerData) {
             return null
         }
 
@@ -53,17 +63,18 @@ object TeslaBleAdvertParser {
             if (hasVcsecUuid) add("VCSEC UUID")
             if (hasTeslaName) add("車身名稱")
             if (hasTeslaIBeacon) add("iBeacon")
+            if (hasTeslaManufacturerData) add("Tesla ID")
         }
 
         val vehicleKey = when {
             cleanName != null -> cleanName
-            hasTeslaIBeacon && iBeaconInfo != null -> "ibeacon:${iBeaconInfo.major}:${iBeaconInfo.minor}"
+            hasTeslaIBeacon -> "ibeacon:${iBeaconInfo.major}:${iBeaconInfo.minor}"
             else -> "mac:${macAddress.uppercase(Locale.US)}"
         }
 
         val displayName = when {
             cleanName != null -> cleanName
-            hasTeslaIBeacon && iBeaconInfo != null -> "Tesla iBeacon (${iBeaconInfo.major}/${iBeaconInfo.minor})"
+            hasTeslaIBeacon -> "Tesla iBeacon (${iBeaconInfo.major}/${iBeaconInfo.minor})"
             else -> "Tesla (${macAddress.takeLast(5)})"
         }
 
@@ -74,22 +85,46 @@ object TeslaBleAdvertParser {
             macAddress = macAddress.uppercase(Locale.US),
             rssi = rssi,
             matchReason = reasons.joinToString(" + "),
-            lastSeenAtMs = timestampMs
+            lastSeenAtMs = timestampMs,
+            isTeslaMatch = true
         )
     }
 
     fun parseScanResult(result: ScanResult, nowMs: Long): DetectedTeslaBeacon? {
         val record = result.scanRecord ?: return null
         val deviceName = record.deviceName ?: runCatching { result.device.name }.getOrNull()
-        val uuids = record.serviceUuids?.map { it.uuid.toString() }.orEmpty()
+        val uuids = buildList {
+            record.serviceUuids?.forEach { add(it.uuid.toString()) }
+            record.serviceData?.keys?.forEach { add(it.uuid.toString()) }
+        }
         val appleBytes = record.getManufacturerSpecificData(APPLE_COMPANY_ID)
+        val hasTeslaMfr = record.getManufacturerSpecificData(TESLA_COMPANY_ID) != null
         return parse(
             localName = deviceName,
             serviceUuids = uuids,
             appleManufacturerBytes = appleBytes,
             macAddress = result.device.address ?: "00:00:00:00:00:00",
             rssi = result.rssi,
-            timestampMs = nowMs
+            timestampMs = nowMs,
+            hasTeslaManufacturerData = hasTeslaMfr
+        )
+    }
+
+    fun parseFallbackCandidate(result: ScanResult, nowMs: Long): DetectedTeslaBeacon? {
+        val record = result.scanRecord
+        val deviceName = (record?.deviceName ?: runCatching { result.device.name }.getOrNull())
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val mac = (result.device.address ?: "00:00:00:00:00:00").uppercase(Locale.US)
+        val uuidHint = record?.serviceUuids?.firstOrNull()?.uuid?.toString()?.take(8)
+        return DetectedTeslaBeacon(
+            vehicleKey = deviceName,
+            displayName = deviceName,
+            localName = deviceName,
+            macAddress = mac,
+            rssi = result.rssi,
+            matchReason = if (uuidHint != null) "附近 BLE ($uuidHint)" else "附近 BLE",
+            lastSeenAtMs = nowMs,
+            isTeslaMatch = false
         )
     }
 
@@ -109,8 +144,6 @@ object TeslaBleAdvertParser {
     data class IBeaconData(val uuid: String, val major: Int, val minor: Int)
 
     fun parseIBeacon(appleManufacturerBytes: ByteArray?): IBeaconData? {
-        // Standard iBeacon payload after 2-byte Apple company ID:
-        // [0] = 0x02 (iBeacon type), [1] = 0x15 (length 21), [2..17] = 16-byte UUID, [18..19] = major, [20..21] = minor
         if (appleManufacturerBytes == null || appleManufacturerBytes.size < 22) return null
         if ((appleManufacturerBytes[0].toInt() and 0xFF) != 0x02) return null
         if ((appleManufacturerBytes[1].toInt() and 0xFF) != 0x15) return null

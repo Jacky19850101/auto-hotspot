@@ -1,8 +1,11 @@
 package com.jacky.teslahotspot
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,8 +20,24 @@ class MainActivity : ComponentActivity() {
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    ) { results ->
         viewModel.refreshPermissions()
+        val anyDenied = results.values.any { !it }
+        if (anyDenied) {
+            Toast.makeText(this, "請在設定頁開啟「附近裝置」與「通知」權限", Toast.LENGTH_LONG).show()
+            openAppSettings()
+        }
+    }
+
+    private fun openAppSettings() {
+        runCatching {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

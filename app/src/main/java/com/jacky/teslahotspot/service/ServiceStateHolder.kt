@@ -21,6 +21,9 @@ data class LiveServiceState(
     val activeToggleMethod: ToggleMethod = ToggleMethod.NONE,
     val shizukuStatus: ShizukuStatus = ShizukuStatus(),
     val nearbyBeacons: List<DetectedTeslaBeacon> = emptyList(),
+    val otherNearbyDevices: List<DetectedTeslaBeacon> = emptyList(),
+    val scanStatusText: String = "待命中",
+    val rawPacketCount: Int = 0,
     val lastError: String? = null
 )
 

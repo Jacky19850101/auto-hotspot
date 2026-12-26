@@ -145,6 +145,24 @@ class TeslaMonitorForegroundService : Service() {
         }
 
         scope.launch {
+            bleScanner.otherNearbyDevices.collect { list ->
+                ServiceStateHolder.update { it.copy(otherNearbyDevices = list) }
+            }
+        }
+
+        scope.launch {
+            bleScanner.rawPacketCount.collect { count ->
+                ServiceStateHolder.update { it.copy(rawPacketCount = count) }
+            }
+        }
+
+        scope.launch {
+            bleScanner.scanStatusText.collect { text ->
+                ServiceStateHolder.update { it.copy(scanStatusText = text) }
+            }
+        }
+
+        scope.launch {
             bleScanner.beacons.collect { beacon ->
                 val cfg = currentConfig
                 if (!cfg.enabled) return@collect

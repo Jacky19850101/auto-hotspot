@@ -142,6 +142,7 @@ fun DashboardScreen(
                     exitRssi = config.exitRssiDbm,
                     currentRssi = live.smoothedRssiDbm?.roundToInt(),
                     leaveGraceSeconds = config.leaveGraceSeconds,
+                    autoCloseAfterClients = config.autoCloseAfterClientsDisconnect,
                     clientGraceSeconds = config.clientDisconnectGraceSeconds,
                     onOpenScanner = {
                         viewModel.setDiscoveryMode(true)
@@ -151,6 +152,7 @@ fun DashboardScreen(
                     onToggleOnlyBound = { viewModel.setOnlyBoundVehicle(it) },
                     onEnterRssiChange = { viewModel.setEnterRssiDbm(it) },
                     onLeaveGraceChange = { viewModel.setLeaveGraceSeconds(it) },
+                    onToggleAutoCloseAfterClients = { viewModel.setAutoCloseAfterClientsDisconnect(it) },
                     onClientGraceChange = { viewModel.setClientGraceSeconds(it) }
                 )
             }
@@ -432,12 +434,14 @@ private fun VehicleAndDistanceCard(
     exitRssi: Int,
     currentRssi: Int?,
     leaveGraceSeconds: Int,
+    autoCloseAfterClients: Boolean,
     clientGraceSeconds: Int,
     onOpenScanner: () -> Unit,
     onClearBinding: () -> Unit,
     onToggleOnlyBound: (Boolean) -> Unit,
     onEnterRssiChange: (Int) -> Unit,
     onLeaveGraceChange: (Int) -> Unit,
+    onToggleAutoCloseAfterClients: (Boolean) -> Unit,
     onClientGraceChange: (Int) -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -507,12 +511,40 @@ private fun VehicleAndDistanceCard(
                 valueRange = 15f..120f
             )
 
-            Text("其他裝置斷線後補關：$clientGraceSeconds 秒", style = MaterialTheme.typography.bodySmall)
-            Slider(
-                value = clientGraceSeconds.toFloat(),
-                onValueChange = { onClientGraceChange(it.roundToInt()) },
-                valueRange = 15f..180f
-            )
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("其他裝置離線後自動關閉", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = if (autoCloseAfterClients) {
+                            "離開車輛時若仍有裝置連線會保留，等全部離線滿 $clientGraceSeconds 秒後補關"
+                        } else {
+                            "離開車輛時若仍有裝置連線則保留熱點，後續改由手動關閉"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = autoCloseAfterClients,
+                    onCheckedChange = onToggleAutoCloseAfterClients
+                )
+            }
+
+            if (autoCloseAfterClients) {
+                Text("其他裝置斷線後補關：$clientGraceSeconds 秒", style = MaterialTheme.typography.bodySmall)
+                Slider(
+                    value = clientGraceSeconds.toFloat(),
+                    onValueChange = { onClientGraceChange(it.roundToInt()) },
+                    valueRange = 15f..180f
+                )
+            }
         }
     }
 }

@@ -25,6 +25,7 @@ class AppPreferencesRepository(private val context: Context) {
             hysteresisDb = 8,
             packetTimeoutSeconds = 12,
             leaveGraceSeconds = prefs[KEY_LEAVE_GRACE_SECONDS] ?: 45,
+            autoCloseAfterClientsDisconnect = prefs[KEY_AUTO_CLOSE_AFTER_CLIENTS] ?: true,
             clientDisconnectGraceSeconds = prefs[KEY_CLIENT_GRACE_SECONDS] ?: 60,
             suppressionResetSeconds = 120
         )
@@ -78,6 +79,10 @@ class AppPreferencesRepository(private val context: Context) {
         context.teslaDataStore.edit { it[KEY_LEAVE_GRACE_SECONDS] = seconds.coerceIn(15, 180) }
     }
 
+    suspend fun setAutoCloseAfterClientsDisconnect(enabled: Boolean) {
+        context.teslaDataStore.edit { it[KEY_AUTO_CLOSE_AFTER_CLIENTS] = enabled }
+    }
+
     suspend fun setClientDisconnectGraceSeconds(seconds: Int) {
         context.teslaDataStore.edit { it[KEY_CLIENT_GRACE_SECONDS] = seconds.coerceIn(15, 300) }
     }
@@ -105,6 +110,7 @@ class AppPreferencesRepository(private val context: Context) {
         private val KEY_ONLY_BOUND_VEHICLE = booleanPreferencesKey("only_bound_vehicle")
         private val KEY_ENTER_RSSI_DBM = intPreferencesKey("enter_rssi_dbm")
         private val KEY_LEAVE_GRACE_SECONDS = intPreferencesKey("leave_grace_seconds")
+        private val KEY_AUTO_CLOSE_AFTER_CLIENTS = booleanPreferencesKey("auto_close_after_clients")
         private val KEY_CLIENT_GRACE_SECONDS = intPreferencesKey("client_disconnect_grace_seconds")
         private val KEY_EVENT_LOGS = stringPreferencesKey("event_logs")
         private const val MAX_LOGS = 30

@@ -24,6 +24,7 @@ data class AutomationConfig(
     val hysteresisDb: Int = 8,
     val packetTimeoutSeconds: Int = 12,
     val leaveGraceSeconds: Int = 45,
+    val autoCloseAfterClientsDisconnect: Boolean = true,
     val clientDisconnectGraceSeconds: Int = 60,
     val suppressionResetSeconds: Int = 120
 ) {

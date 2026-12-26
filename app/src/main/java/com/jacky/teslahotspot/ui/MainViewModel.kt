@@ -155,6 +155,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAutoCloseAfterClientsDisconnect(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setAutoCloseAfterClientsDisconnect(enabled)
+        }
+    }
+
     fun setClientGraceSeconds(seconds: Int) {
         viewModelScope.launch {
             preferences.setClientDisconnectGraceSeconds(seconds)

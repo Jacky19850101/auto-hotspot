@@ -238,18 +238,27 @@ class HotspotAutomationEngine(
                             effects = effects,
                             reason = "已離開 Tesla 滿 ${config.leaveGraceSeconds} 秒且無其他裝置連線，自動關閉基地台"
                         )
-                    } else {
+                    } else if (config.autoCloseAfterClientsDisconnect) {
                         phase = AutomationPhase.WAITING_CLIENTS_EXIT
                         graceStartedAtMs = null
                         zeroClientsSinceMs = null
                         effects += EngineEffect.LogEvent(
                             "已離開 Tesla，但仍有 $connectedWifiClients 台裝置連在基地台上，暫時保留熱點"
                         )
+                    } else {
+                        resetToIdle(
+                            effects,
+                            "已離開 Tesla，但仍有 $connectedWifiClients 台裝置連線，已設定不自動補關，保留熱點"
+                        )
                     }
                 }
             }
 
             AutomationPhase.WAITING_CLIENTS_EXIT -> {
+                if (!config.autoCloseAfterClientsDisconnect) {
+                    resetToIdle(effects, "已關閉「其他裝置離線後補關」，保留目前熱點")
+                    return effects
+                }
                 if (!actualHotspotOn) {
                     resetToIdle(effects, "基地台已手動關閉，回到低功耗待命")
                     return effects

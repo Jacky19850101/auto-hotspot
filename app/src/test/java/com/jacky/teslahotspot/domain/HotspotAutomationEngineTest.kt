@@ -132,4 +132,26 @@ class HotspotAutomationEngineTest {
         assertEquals(AutomationPhase.TESLA_ACTIVE, engine.phase)
         assertTrue(reopen.any { it is EngineEffect.RequestHotspotChange && it.enable })
     }
+
+    @Test
+    fun disablingAutoCloseAfterClientsLeavesHotspotOnWhenClientsWereConnected() {
+        val engine = HotspotAutomationEngine(
+            defaultConfig().copy(autoCloseAfterClientsDisconnect = false)
+        )
+        engine.onTeslaBeacon(-65, nowMs = 0L, actualHotspotOn = false, connectedWifiClients = 1)
+        engine.onTick(nowMs = 2_000L, actualHotspotOn = true, connectedWifiClients = 1)
+
+        // Lose signal -> grace starts at 15_000
+        engine.onTick(nowMs = 15_000L, actualHotspotOn = true, connectedWifiClients = 1)
+        // Grace ends at 60_000 with 1 client still connected -> release ownership to idle, do NOT wait/close
+        val exitEffects = engine.onTick(nowMs = 60_000L, actualHotspotOn = true, connectedWifiClients = 1)
+        assertEquals(AutomationPhase.IDLE_LOW_POWER, engine.phase)
+        assertFalse(engine.managedByTesla)
+        assertTrue(exitEffects.none { it is EngineEffect.RequestHotspotChange })
+
+        // Later when client disconnects -> must NOT auto-close hotspot
+        val laterEffects = engine.onTick(nowMs = 300_000L, actualHotspotOn = true, connectedWifiClients = 0)
+        assertEquals(AutomationPhase.IDLE_LOW_POWER, engine.phase)
+        assertTrue(laterEffects.none { it is EngineEffect.RequestHotspotChange })
+    }
 }
